@@ -1,5 +1,7 @@
 # Suyori Prowlarr Indexer Plugin
 
+> **Status:** Pre-alpha plugin — paused pending Milestone 1. Verified against loopback mocks only; cross-origin/magnet download redirects, anime IDs, and HTTP 429 backoff are tracked for post-Milestone 1. See [issue #1](https://github.com/suyori-project/plugin-indexer-prowlarr/issues/1) and the [Suyori Roadmap](https://github.com/orgs/suyori-project/projects/1).
+
 Generic Prowlarr v1 REST indexer plugin for [Suyori](https://github.com/suyori-project), licensed under `AGPL-3.0-or-later`.
 
 `suyori-plugin-indexer-prowlarr` translates Suyori's `PluginService` and `IndexerPluginService` ConnectRPC contracts into ID-first queries against a self-hosted Prowlarr instance (`/api/v1/health` and `/api/v1/search`) and fetches same-origin `.torrent` or `.nzb` release payloads on demand.
