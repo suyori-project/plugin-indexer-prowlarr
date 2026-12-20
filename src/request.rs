@@ -5,21 +5,28 @@ use url::Url;
 
 use crate::ProwlarrPlugin;
 
+pub(super) enum Access {
+    Api,
+    File,
+}
+
 const MAX_JSON: usize = 8 * 1024 * 1024;
 
 impl ProwlarrPlugin {
-    pub(super) async fn get(&self, url: Url) -> Result<Response, ConnectError> {
+    pub(super) async fn get(&self, url: Url, access: Access) -> Result<Response, ConnectError> {
         let (base, client) = self.ready_client()?;
         if url.origin() != base.origin() || !url.username().is_empty() || url.password().is_some() {
             return Err(ConnectError::permission_denied("invalid Prowlarr origin"));
         }
         self.inner.cooldown.check()?;
-        let mut key = HeaderValue::from_str(self.inner.api_key.expose())
-            .map_err(|_| ConnectError::failed_precondition("invalid Prowlarr credential"))?;
-        key.set_sensitive(true);
-        let response = client
-            .get(url)
-            .header("X-Api-Key", key)
+        let mut request = client.get(url);
+        if matches!(access, Access::Api) {
+            let mut key = HeaderValue::from_str(self.inner.api_key.expose())
+                .map_err(|_| ConnectError::failed_precondition("invalid Prowlarr credential"))?;
+            key.set_sensitive(true);
+            request = request.header("X-Api-Key", key);
+        }
+        let response = request
             .send()
             .await
             .map_err(|_| ConnectError::unavailable("Prowlarr request failed"))?;
@@ -39,7 +46,7 @@ impl ProwlarrPlugin {
     }
 
     pub(super) async fn json<T: DeserializeOwned>(&self, url: Url) -> Result<T, ConnectError> {
-        let response = self.get(url).await?;
+        let response = self.get(url, Access::Api).await?;
         if response.status().is_redirection() {
             return Err(ConnectError::unavailable(
                 "unexpected Prowlarr API redirect",

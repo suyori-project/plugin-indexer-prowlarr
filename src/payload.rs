@@ -54,21 +54,38 @@ pub(super) fn payload_metadata(
     Ok((content_type, filename))
 }
 
-fn looks_like_nzb(bytes: &[u8]) -> bool {
-    let bytes = bytes
-        .strip_prefix(&[0xef, 0xbb, 0xbf])
-        .unwrap_or(bytes)
-        .trim_ascii_start();
-    let probe = &bytes[..bytes.len().min(8192)];
-    let first_tag = probe
-        .windows(2)
-        .position(|w| w[0] == b'<' && w[1].is_ascii_alphabetic());
-    first_tag.is_some_and(|idx| {
-        probe[idx..].starts_with(b"<nzb")
-            && probe
-                .get(idx + 4)
-                .is_some_and(|b| b.is_ascii_whitespace() || matches!(b, b'>' | b'/'))
-    })
+// Some NZBs declare an external DTD. Permit the declaration without a resolver,
+// and reject internal subsets before any entities can be processed.
+fn looks_like_nzb(payload: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(payload) else {
+        return false;
+    };
+    let options = roxmltree::ParsingOptions {
+        allow_dtd: text.split_once("<!DOCTYPE").is_some_and(|(_, rest)| {
+            rest.split_once('>').is_some_and(|(declaration, _)| {
+                declaration.trim_start().starts_with("nzb ")
+                    && !declaration.contains('[')
+                    && !rest.contains("<!DOCTYPE")
+                    && !text.contains("<!ENTITY")
+            })
+        }),
+        nodes_limit: 500_000,
+        ..Default::default()
+    };
+    let Ok(doc) = roxmltree::Document::parse_with_options(text, options) else {
+        return false;
+    };
+    let root = doc.root_element();
+    root.has_tag_name("nzb")
+        && root
+            .children()
+            .filter(|node| node.has_tag_name("file"))
+            .flat_map(|file| file.children())
+            .filter(|node| node.has_tag_name("segments"))
+            .flat_map(|node| node.children())
+            .any(|node| {
+                node.has_tag_name("segment") && node.text().is_some_and(|v| !v.trim().is_empty())
+            })
 }
 
 fn parse_content_disposition_filename(header: &str) -> Option<String> {
