@@ -17,10 +17,13 @@ name = "suyori-plugin-indexer-prowlarr"
 path = "src/main.rs"
 
 [dependencies]
+data-encoding = "2.11"
+httpdate = "1"
+serde_json = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "http2"] }
 serde = { version = "1", features = ["derive"] }
-suyori-contracts = { version = "0.1.0", git = "https://github.com/suyori-project/sdk-rust", rev = "706f8c5fb770a03749eb78b8d5dd9d7991fd05d8" }
-suyori-plugin-sdk = { version = "0.1.0", git = "https://github.com/suyori-project/sdk-rust", rev = "706f8c5fb770a03749eb78b8d5dd9d7991fd05d8" }
+suyori-contracts = { version = "0.1.0", git = "https://github.com/suyori-project/sdk-rust", rev = "49a653e6f122072f9696fdc435bbb627a40523fa" }
+suyori-plugin-sdk = { version = "0.1.0", git = "https://github.com/suyori-project/sdk-rust", rev = "49a653e6f122072f9696fdc435bbb627a40523fa" }
 thiserror = "2"
 time = { version = "0.3", features = ["parsing"] }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "time"] }
@@ -30,5 +33,4 @@ url = "2"
 
 [dev-dependencies]
 http = "1"
-serde_json = "1"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
