@@ -9,7 +9,7 @@ use crate::{
     ProwlarrPlugin,
     magnet::Topic,
     payload::{payload_metadata, sanitize_filename},
-    request::read_limited,
+    request::{Access, read_limited},
 };
 
 const MAX_REDIRECTS: usize = 3;
@@ -23,8 +23,7 @@ fn check_origin(base: &Url, url: &Url) -> Result<(), ConnectError> {
     Ok(())
 }
 
-/// Preserve only the Prowlarr v1 download link and filename. Authentication is a
-/// request header, including on the first download and any local redirect.
+/// Preserve only the Prowlarr v1 download link and filename on API calls.
 fn proxy(base: &Url, mut url: Url) -> Result<Url, ConnectError> {
     check_origin(base, &url)?;
     let route = url
@@ -59,6 +58,33 @@ fn proxy(base: &Url, mut url: Url) -> Result<Url, ConnectError> {
         url.query_pairs_mut().extend_pairs(allowed);
     }
     Ok(url)
+}
+
+fn file_type(url: &Url) -> Option<&'static str> {
+    let path = url.path().to_ascii_lowercase();
+    if path.ends_with(".nzb") {
+        Some("application/x-nzb")
+    } else if path.ends_with(".torrent") {
+        Some("application/x-bittorrent")
+    } else {
+        None
+    }
+}
+
+// Static redirects can leave the reverse proxy's path prefix, but can never
+// send its key or transition back to a credentialed route.
+fn redirect(base: &Url, current: &Url, mut next: Url) -> Result<Url, ConnectError> {
+    check_origin(base, &next)?;
+    let file = file_type(&next);
+    if file_type(current).is_some_and(|kind| Some(kind) != file) {
+        return Err(ConnectError::permission_denied("unexpected file redirect"));
+    }
+    if file.is_some() {
+        next.set_query(None);
+        next.set_fragment(None);
+        return Ok(next);
+    }
+    proxy(base, next)
 }
 
 fn resolve(base: &Url, raw: &str) -> Result<Url, ConnectError> {
@@ -116,7 +142,13 @@ impl ProwlarrPlugin {
         let topic = url.fragment().and_then(Topic::from_urn);
         let mut current = proxy(base, url)?;
         for hop in 0..=MAX_REDIRECTS {
-            let response = self.get(current.clone()).await?;
+            let expected = file_type(&current);
+            let access = if expected.is_some() {
+                Access::File
+            } else {
+                Access::Api
+            };
+            let response = self.get(current.clone(), access).await?;
             if response.status().is_redirection() {
                 let location = response
                     .headers()
@@ -141,7 +173,12 @@ impl ProwlarrPlugin {
                 if hop == MAX_REDIRECTS {
                     break;
                 }
-                current = proxy(base, next)?;
+                current = redirect(base, &current, next)?;
+                if topic.is_some() && file_type(&current) == Some("application/x-nzb") {
+                    return Err(ConnectError::failed_precondition(
+                        "redirect changed release protocol",
+                    ));
+                }
                 continue;
             }
             let disposition = response
@@ -156,6 +193,11 @@ impl ProwlarrPlugin {
                 &req.candidate_id,
                 &payload,
             )?;
+            if expected.is_some_and(|kind| kind != content_type) {
+                return Err(ConnectError::unavailable(
+                    "release type does not match file extension",
+                ));
+            }
             return Ok(FetchReleasePayloadResponse {
                 content_type,
                 payload,
@@ -172,6 +214,32 @@ impl ProwlarrPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_proxy_routes_can_lead_to_file_requests() {
+        let base = Url::parse("https://example.invalid/gateway/").expect("base");
+        let api = base.join("1/download?link=opaque").expect("API");
+        let raw = "/files/release.nzb?apiKey=redacted&token=redacted#extra";
+        assert!(public_url(&base, raw, None).is_none());
+        let file = redirect(&base, &api, base.join(raw).expect("file")).expect("redirect");
+        assert_eq!(file.as_str(), "https://example.invalid/files/release.nzb");
+        assert!(redirect(&base, &file, api.clone()).is_err());
+        for path in [
+            "/files/release.html",
+            "//other.invalid/file.nzb",
+            "//user@example.invalid/file.nzb",
+            "/1/download",
+        ] {
+            assert!(redirect(&base, &api, base.join(path).expect("path")).is_err());
+        }
+        let torrent = redirect(
+            &base,
+            &api,
+            base.join("/files/release.torrent").expect("torrent"),
+        )
+        .expect("redirect");
+        assert!(redirect(&base, &file, torrent).is_err());
+    }
+
     #[test]
     fn proxy_only_accepts_download_endpoints_under_the_configured_prefix() {
         let base = Url::parse("https://example.invalid/prefix/").expect("base");

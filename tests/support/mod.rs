@@ -258,7 +258,7 @@ fn handle_mock_request(
                 "Content-Disposition".into(),
                 "attachment; filename=\"Example.Series.S01E05.nzb\"".into(),
             )],
-            body: br#"<?xml version="1.0" encoding="UTF-8"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"></nzb>"#.to_vec(),
+            body: br#"<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"><file poster="test" date="1764774060" subject="fixture"><groups><group>example.invalid</group></groups><segments><segment bytes="1" number="1">id@example.invalid</segment></segments></file></nzb>"#.to_vec(),
         },
         _ => MockResponse {
             status: 404,

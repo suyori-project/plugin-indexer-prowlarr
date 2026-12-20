@@ -4,7 +4,7 @@ This pre-alpha [Suyori](https://github.com/suyori-project) plugin searches a sel
 
 Prowlarr searches use IMDb, TMDB or TVDB IDs. For an anime entry with only AniDB, AniList or MyAnimeList IDs, Core must supply the canonical title. The plugin checks the title and requested episode or season against each returned release. Authentication failures and upstream limits never trigger a broader search. Requests default to 100 releases, with a maximum of 1,000 across up to ten pages per search.
 
-The plugin removes the API key from download links and supplies it only to Prowlarr in an HTTP header. It follows local download redirects. If Prowlarr redirects to a magnet, the plugin returns the validated torrent topic as a single `text/uri-list` entry. For an external redirect, it uses the exact topic from the original release when available. Other external downloads are rejected. HTTP 429 pauses requests for the upstream `Retry-After` interval, or 60 seconds when it is absent or invalid.
+The plugin removes the API key from download links and supplies it only to Prowlarr in an HTTP header. It follows redirects to same-origin `.torrent` and `.nzb` files without forwarding the API key or query parameters. File redirects cannot return to an authenticated endpoint. If Prowlarr redirects to a magnet, the plugin returns the validated torrent topic as a single `text/uri-list` entry. For an external redirect, it uses the exact topic from the original release when available. Other external downloads are rejected. HTTP 429 pauses requests for the upstream `Retry-After` interval, or 60 seconds when it is absent or invalid.
 
 ## Configuration
 

@@ -16,13 +16,13 @@ BASE = "http://127.0.0.1:9696"
 GOLDEN = json.loads(
     (Path(__file__).parent / "fixtures/prowlarr-v1-search.json")
     .read_text()
-    .replace("http://prowlarr.example.invalid:9696", BASE)
+    .replace("http://prowlarr.example.invalid:9696", BASE + "/gateway")
     .replace("REDACTED", KEY)
 )[0]
 HASH = GOLDEN["infoHash"]
 V2 = "1220" + "23" * 32
 TORRENT = b"d4:infod4:name7:exampleee"
-NZB = b'<?xml version="1.0"?><nzb></nzb>'
+NZB = b'<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"><file poster="test" date="1764774060" subject="fixture"><groups><group>example.invalid</group></groups><segments><segment bytes="1" number="1">id@example.invalid</segment></segments></file></nzb>'
 SEARCH = {
     "media": {
         "canonicalId": "0194f000-0000-7000-8000-000000000001",
@@ -45,6 +45,31 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         url = urlsplit(self.path)
+        if url.path.startswith("/files/"):
+            if (
+                url.query
+                or self.headers.get("X-Api-Key")
+                or self.server.server_port != 9696
+            ):
+                self.invalid.append("static file received credentials or a query")
+                self.reply(401)
+            elif url.path == "/files/release.nzb":
+                self.reply(200, NZB)
+            elif (
+                url.path == "/files/release.torrent"
+                or url.path == "/files/mismatch.nzb"
+            ):
+                self.reply(200, TORRENT)
+            elif url.path == "/files/return.nzb":
+                self.reply(302, Location="/gateway/1/download?link=opaque")
+            elif url.path == "/files/empty.nzb":
+                self.reply(200, b"<nzb/>")
+            elif url.path == "/files/invalid.nzb":
+                self.reply(200, b"<html>Login</html>")
+            else:
+                self.invalid.append("unexpected static path")
+                self.reply(404)
+            return
         query = parse_qs(url.query)
         self.requests.append((url.path, query))
         if (
@@ -61,11 +86,11 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(503)
         elif self.mode == "slow":
             self.reply(429, **{"Retry-After": "1"})
-        elif url.path == "/api/v1/health":
+        elif url.path == "/gateway/api/v1/health":
             self.reply(200, b"[]")
-        elif url.path == "/api/v1/search":
+        elif url.path == "/gateway/api/v1/search":
             self.search(query)
-        elif url.path == "/1/download":
+        elif url.path == "/gateway/1/download":
             self.download(query["link"][0])
         else:
             self.invalid.append("unexpected URL")
@@ -107,8 +132,16 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(404)
         else:
             locations = {
-                "local": "/1/download?apikey=" + KEY + "&link=nzb",
-                "loop": "/1/download?link=loop",
+                "file": "/files/release.nzb?aPiKey=" + KEY + "&token=redacted#extra",
+                "bounce": "/files/return.nzb",
+                "invalid": "/files/invalid.nzb",
+                "other": "/files/release.html",
+                "mismatch": "/files/mismatch.nzb",
+                "empty": "/files/empty.nzb",
+                "torrent": "/files/release.torrent?signature=redacted",
+                "moved": "/1/download?link=opaque",
+                "local": "/gateway/1/download?apikey=" + KEY + "&link=nzb",
+                "loop": "/gateway/1/download?link=loop",
                 "foreign": "http://127.0.0.1:9797/should-never-be-contacted",
                 "magnet": f"magnet:?xt=urn:btmh:{V2}&tr=http://example.invalid/{KEY}",
                 "bad": "magnet:?xt=invalid",
@@ -211,7 +244,7 @@ def search_cases():
 
 
 def downloads():
-    url = BASE + "/1/download?link="
+    url = BASE + "/gateway/1/download?link="
     local = fetch(url + "local")
     assert local["contentType"] == "application/x-nzb"
     assert base64.b64decode(local["payload"]) == NZB
@@ -222,7 +255,18 @@ def downloads():
         response = fetch(url + link)
         assert response["contentType"] == "text/uri-list"
         assert base64.b64decode(response["payload"]) == f"magnet:?xt={urn}\r\n".encode()
+    torrent = fetch(url + "torrent#urn:btih:" + HASH)
+    assert base64.b64decode(torrent["payload"]) == TORRENT
+    fetch(url + "file#urn:btih:" + HASH, "failed_precondition")
+    static = fetch(url + "file")
+    assert base64.b64decode(static["payload"]) == NZB
     for link, error in (
+        ("bounce", "permission_denied"),
+        ("invalid", "unavailable"),
+        ("mismatch", "unavailable"),
+        ("empty", "unavailable"),
+        ("other", "permission_denied"),
+        ("moved", "permission_denied"),
         ("foreign", "permission_denied"),
         ("bad", "failed_precondition"),
         ("loop", "failed_precondition"),
@@ -230,9 +274,16 @@ def downloads():
         ("oversize", "resource_exhausted"),
         ("notpayload", "unavailable"),
     ):
-        fetch(url + link, error)
+        try:
+            fetch(url + link, error)
+        except (AssertionError, KeyError) as failure:
+            raise AssertionError(f"unexpected outcome for {link}") from failure
     print(
         "Same-origin redirect, magnet, external fallback, payload validation and limits passed"
+    )
+
+    print(
+        "Proxy prefix, credential-free files and redirect back to API blocked as expected"
     )
 
 
@@ -246,7 +297,7 @@ def failures():
     Handler.mode = "slow"
     for request in (
         lambda: rpc("SearchByIds", SEARCH, "resource_exhausted"),
-        lambda: fetch("/1/download?link=nzb", "resource_exhausted"),
+        lambda: fetch("/gateway/1/download?link=nzb", "resource_exhausted"),
     ):
         before = len(Handler.requests)
         request()
