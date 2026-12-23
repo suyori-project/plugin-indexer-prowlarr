@@ -198,7 +198,7 @@ async fn search_by_ids_and_fetch_release_payload_handle_torrent_and_nzb() {
                 canonical_episode_id: "0194f000-0000-7000-8000-000000000005".into(),
                 canonical_media_id: "0194f000-0000-7000-8000-000000000001".into(),
                 season_number: Some(1),
-                episode_number: 5,
+                episode_number: Some(5),
                 ..Default::default()
             }),
             include_season_packs: true,

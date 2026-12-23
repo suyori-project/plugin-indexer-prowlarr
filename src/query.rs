@@ -211,11 +211,10 @@ pub(crate) fn extract_episode_filter(episode: Option<&EpisodeRef>) -> (Option<u3
     let Some(ep) = episode else {
         return (None, None);
     };
-    let ep_num = if ep.episode_number > 0 {
-        Some(ep.episode_number)
-    } else {
-        ep.absolute_number.filter(|&n| n > 0)
-    };
+    let ep_num = ep
+        .episode_number
+        .filter(|&n| n > 0)
+        .or_else(|| ep.absolute_number.filter(|&n| n > 0));
     (ep.season_number, ep_num)
 }
 
